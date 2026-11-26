@@ -624,6 +624,24 @@ def is_well_formed_url(url):
     return bool(_HOSTNAME_RE.match(parsed.netloc))
 
 
+_ESCAPED_SCHEME_RE = re.compile(r'(\]\()(https?)\\+(://)')
+
+
+def fix_escaped_url_scheme(lines):
+    """Strip stray backslashes from the scheme of entry links.
+
+    Markdown pasted from other sources often escapes the colon, producing
+    'https\\://example.com'. Returns (new_lines, fixed_count).
+    """
+    fixed = 0
+    out = []
+    for line in lines:
+        new_line, n = _ESCAPED_SCHEME_RE.subn(r'\1\2\3', line)
+        fixed += n
+        out.append(new_line)
+    return out, fixed
+
+
 def find_malformed_urls(lines):
     """Scan portfolio entry lines for URLs that are not well-formed.
 
@@ -663,6 +681,14 @@ def create_feed_json(readme_path="README.md", output_path="feed.json"):
         return 0
 
 
+# Matches "full stack" and common typos (fullstack, full-stack, fulstack,
+# fulletack, full stak, ...). The trailing \b rejects plurals such as
+# "Full Stacks" / "fullstacks", which are intentionally left unchanged.
+_FULL_STACK_RE = re.compile(
+    r"(?i)\bfu?l{1,2}[\W_]*?(?:stack|etack|stak|satck|statck|stck)\b"
+)
+
+
 def main():
     # Open with explicit utf-8
     with open("README.md", "r", encoding="utf-8") as file:
@@ -694,7 +720,7 @@ def main():
         prefix, inside, suffix = m.group(1), m.group(2), m.group(3)
         # replace full-stack variants case-insensitively inside the bracket content
         # match 'full' and 'stack' as whole words allowing optional non-word or underscore separators
-        inside2 = re.sub(r"(?i)\bfull(?:[\W_]*?)stack\b", "Full Stack", inside)
+        inside2 = _FULL_STACK_RE.sub("Full Stack", inside)
         return f"{prefix}{inside2}{suffix}"
 
     # first normalize bracketed descriptions, then parenthesized descriptions
@@ -705,6 +731,11 @@ def main():
     # Matches [ spaces content spaces ] and removes the extra spaces
     bracket_padding_re = re.compile(r"\[\s+([^]]*?)\s+\]")
     cleaned_bracket_lines = [bracket_padding_re.sub(r"[\1]", line) for line in normalized_lines]
+
+    # Repair escaped URL schemes ('https\\://') before duplicate detection
+    cleaned_bracket_lines, escaped_fixed = fix_escaped_url_scheme(cleaned_bracket_lines)
+    if escaped_fixed:
+        print(f"Fixed {escaped_fixed} URL(s) with an escaped scheme in README.md.")
 
     # New: remove duplicate URLs across the document (keep first occurrence)
     url_deduped_lines, url_removed = remove_duplicate_urls(cleaned_bracket_lines)
